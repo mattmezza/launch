@@ -382,7 +382,7 @@ static const char *hint(Mode mode)
     switch (mode) {
     case EMOJI: return "Search emoji";
     case CALCULATOR: return "Enter an expression or conversion";
-    case PICK: return "Filter items";
+    case PICK: case WORKFLOW: return "Filter items";
     case FILES: return "Search files and folders";
     case MWM: return "Search window manager actions";
     default: return "Search apps and workflows";
@@ -403,7 +403,8 @@ static const char *scope(Mode mode)
 static void header(View *v, const Model *m, const Settings *s)
 {
     const char *prompt = s->prompt;
-    const char *tag = v->bar ? NULL : scope(m->file_query ? FILES : m->mode);
+    const char *tag = v->bar ? NULL : m->mode == WORKFLOW ? m->workflow->label :
+        scope(m->file_query ? FILES : m->mode);
     int margin = v->bar ? 9 : v->inset + 6;
     int gap = v->bar ? 8 : 12;
     int limit = v->horizontal ? query_width(v, s) : v->width;
@@ -686,7 +687,7 @@ static void footer(View *v, const Model *m, const Settings *s)
         return;
     cui_context *ui = v->ui;
     Item *selected = model_item(m, m->selected);
-    const char *left = m->error && selected ? m->error : m->mode == EMOJI && selected
+    const char *left = m->error ? m->error : m->mode == EMOJI && selected
         ? selected->label : m->came_from_palette ? "Esc Back" : "Esc Close";
     bool file = selected && (selected->action == ITEM_FILE || selected->action == ITEM_FOLDER);
     const char *right = selected && selected->action == ITEM_CONVERSION ? (s->print ? "Select" : "Copy") :
@@ -694,7 +695,9 @@ static void footer(View *v, const Model *m, const Settings *s)
         selected && selected->direct_path && selected->action == ITEM_FILE && s->files_reveal ? "Reveal" :
         m->mode == FILES || file ? "Open" : m->mode == PALETTE ? (selected && selected->note &&
         strcmp(selected->note, "Workflow") == 0 ? "Open workflow" : "Open")
-        : m->mode == MWM ? "Run" : m->mode == PICK || s->print ? "Select" : "Copy";
+        : m->mode == MWM ? "Run" : m->mode == WORKFLOW ?
+        (selected && selected->action == ITEM_WORKFLOW_RUN ? "Run" : "Open") :
+        m->mode == PICK || s->print ? "Select" : "Copy";
     cui_begin_box(ui, 0, (cui_box){.width = -1, .height = (float)v->footer, .row = true,
                                     .align_y = CUI_ALIGN_CENTER, .gap = 8, .clip = true,
                                     .custom_padding = true,

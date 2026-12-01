@@ -10,7 +10,7 @@
 #include "rates.h"
 
 enum { QUERY_CAPACITY = 4096 };
-typedef enum { PALETTE, PICK, EMOJI, CALCULATOR, SYSTEM, CALENDAR, FILES, MWM } Mode;
+typedef enum { PALETTE, PICK, EMOJI, CALCULATOR, SYSTEM, CALENDAR, FILES, MWM, WORKFLOW } Mode;
 typedef enum { FREQUENT, CLOCK, MINIMAL } Startup;
 typedef enum { CENTER, TOP, BOTTOM } Placement;
 typedef enum { KEY_UP, KEY_DOWN, KEY_ACCEPT, KEY_CANCEL, KEY_TOGGLE, KEY_ACTIONS } KeyAction;
@@ -20,7 +20,8 @@ typedef struct {
 } Shortcut;
 typedef enum { ITEM_OUTPUT, ITEM_APP, ITEM_EXECUTABLE, ITEM_COMMAND,
                ITEM_EMOJI, ITEM_CALCULATOR, ITEM_SYSTEM, ITEM_CALENDAR, ITEM_FILES,
-               ITEM_FILE, ITEM_FOLDER, ITEM_WEB, ITEM_MWM, ITEM_MWM_COMMAND, ITEM_CONVERSION } Action;
+               ITEM_FILE, ITEM_FOLDER, ITEM_WEB, ITEM_MWM, ITEM_MWM_COMMAND, ITEM_CONVERSION,
+               ITEM_WORKFLOW, ITEM_WORKFLOW_MENU, ITEM_WORKFLOW_RUN } Action;
 typedef enum { BG, FG, MUTED, SELECT_BG, SELECT_FG, OUT_BG, OUT_FG, BORDER, ACCENT,
                CHART_CPU, CHART_GPU, CHART_RAM, CHART_READ, CHART_WRITE, CHART_RX, CHART_TX, COLORS } Color;
 
@@ -62,6 +63,8 @@ typedef struct {
     Mode mode;
     GPtrArray *palette, *items, *emoji, *file_items, *web_items, *mwm_items, *mwm_input;
     GPtrArray *conversion_items;
+    GPtrArray *workflow_items, *workflow_path;
+    const Item *workflow;
     FileSearch *files;
     Rates *rates;
     GHashTable *bangs;

@@ -83,6 +83,40 @@ def clipboard():
     return subprocess.check_output(["xclip", "-selection", "clipboard", "-o"], text=True, timeout=3)
 
 
+def check_workflow_menu(tmp, ini):
+    provider = tmp / "menu-provider"
+    result = tmp / "menu-result"
+    provider.write_text(
+        "#!/bin/sh\n"
+        "case \"$1:$2\" in\n"
+        "  --items:) printf 'menu\\tdevices\\tChoose device...\\n';;\n"
+        "  --items:devices) printf 'run\\tdevice 1\\tHeadphones\\tOutput\\n';;\n"
+        "  '--run:device 1') printf 'selected' > \"$RESULT\";;\n"
+        "  *) exit 2;;\n"
+        "esac\n"
+    )
+    provider.chmod(0o755)
+    original = ini.read_text()
+    ini.write_text(original + f"\n[workflow Audio palette]\ncommand=env RESULT={result} {provider}\nmenu=true\n")
+    try:
+        with application(LAUNCH) as app:
+            win = window("Launch", app)
+            type_text("audio palette")
+            keys("Return")
+            type_text("choose device")
+            keys("Return")
+            type_text("headphones")
+            keys("Return")
+            wait_file(result, "selected")
+            assert window("Launch", app) == win
+            keys("Escape")
+            type_text("choose device")
+            keys("Return", "Escape", "Escape", "Escape")
+            check_exit(app, "", 1)
+    finally:
+        ini.write_text(original)
+
+
 def check_conversions(tmp, bin_dir):
     with application(LAUNCH) as app:
         window("Launch", app)
@@ -555,6 +589,7 @@ def main(tmp):
     direct = subprocess.run([LAUNCH, "workflow", "direct", "two words"], text=True,
                             capture_output=True, check=True, timeout=3)
     assert (direct.stdout, direct.stderr) == ("prefix:two words", "")
+    check_workflow_menu(tmp, config / "config.ini")
 
     with application(LAUNCH) as app:
         window("Launch", app)

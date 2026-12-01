@@ -130,7 +130,9 @@ static void load_palette(Model *m, const Settings *s)
         if (!argv)
             continue;
         g_autofree char *keywords = g_key_file_get_string(s->file, groups[i], "keywords", NULL);
-        Item *item = item_add(m->palette, groups[i] + 9, NULL, "Workflow", keywords, ITEM_COMMAND);
+        bool menu = g_key_file_get_boolean(s->file, groups[i], "menu", NULL);
+        Item *item = item_add(m->palette, groups[i] + 9, NULL, "Workflow", keywords,
+                             menu ? ITEM_WORKFLOW : ITEM_COMMAND);
         item->usage_id = g_strconcat("script:", groups[i] + 9, NULL);
         item->argv = argv;
     }
@@ -266,6 +268,8 @@ void model_clear(Model *m)
     g_clear_pointer(&m->web_items, g_ptr_array_unref);
     g_clear_pointer(&m->mwm_items, g_ptr_array_unref);
     g_clear_pointer(&m->mwm_input, g_ptr_array_unref);
+    g_clear_pointer(&m->workflow_items, g_ptr_array_unref);
+    g_clear_pointer(&m->workflow_path, g_ptr_array_unref);
     g_clear_pointer(&m->bangs, g_hash_table_unref);
     g_array_unref(m->matches);
     g_free(m->output);
@@ -566,7 +570,8 @@ void model_filter(Model *m, const Settings *s)
     m->converting = false;
     m->result[0] = '\0';
     g_clear_pointer(&m->error, g_free);
-    m->items = m->mode == EMOJI ? m->emoji : m->mode == MWM ? m->mwm_items : m->palette;
+    m->items = m->mode == EMOJI ? m->emoji : m->mode == MWM ? m->mwm_items :
+               m->mode == WORKFLOW ? m->workflow_items : m->palette;
     g_array_set_size(m->matches, 0);
     if (!mode_has_search(m->mode) || model_showcase(m, s)) {
         file_filter(m, s, NULL);
@@ -708,6 +713,64 @@ void model_select(Model *m, size_t rank)
         m->first = (m->selected / m->columns + 1) * m->columns - m->page;
 }
 
+static char **workflow_argv(const Item *workflow, const char *verb, const char *token)
+{
+    size_t count = g_strv_length(workflow->argv);
+    char **argv = g_new0(char *, count + 3);
+    for (size_t i = 0; i < count; i++)
+        argv[i] = g_strdup(workflow->argv[i]);
+    argv[count] = g_strdup(verb);
+    argv[count + 1] = g_strdup(token);
+    return argv;
+}
+
+static bool workflow_call(Model *m, char **argv, char **output)
+{
+    g_autoptr(GError) error = NULL;
+    g_autofree char *message = NULL;
+    int status;
+    g_clear_pointer(&m->error, g_free);
+    if (g_spawn_sync(NULL, argv, NULL, G_SPAWN_SEARCH_PATH, NULL, NULL,
+                     output, &message, &status, &error) && g_spawn_check_wait_status(status, &error))
+        return true;
+    m->error = message && *g_strstrip(message) ? valid_text(message) : g_strdup(error->message);
+    return false;
+}
+
+static bool workflow_load(Model *m, const char *token)
+{
+    g_auto(GStrv) argv = workflow_argv(m->workflow, "--items", token);
+    g_autofree char *output = NULL;
+    if (!workflow_call(m, argv, &output))
+        return false;
+    if (!m->workflow_items)
+        m->workflow_items = g_ptr_array_new_with_free_func(item_free);
+    g_ptr_array_set_size(m->workflow_items, 0);
+    g_auto(GStrv) rows = g_strsplit(output, "\n", 0);
+    for (size_t i = 0; rows[i]; i++) {
+        g_auto(GStrv) fields = g_strsplit(rows[i], "\t", 4);
+        if (!fields[0] || !fields[1] || !*fields[1] || !fields[2] || !*fields[2])
+            continue;
+        bool menu = strcmp(fields[0], "menu") == 0;
+        bool stay = strcmp(fields[0], "run") == 0;
+        if (!menu && !stay && strcmp(fields[0], "open") != 0)
+            continue;
+        Item *item = item_add(m->workflow_items, fields[2], fields[1], fields[3], NULL,
+                              menu ? ITEM_WORKFLOW_MENU : stay ? ITEM_WORKFLOW_RUN : ITEM_COMMAND);
+        if (!menu)
+            item->argv = workflow_argv(m->workflow, "--run", item->value);
+    }
+    return true;
+}
+
+static void workflow_refresh(Model *m, const Settings *s)
+{
+    m->query[0] = '\0';
+    model_seek(m, 0, false);
+    m->dirty = true;
+    model_filter(m, s);
+}
+
 static bool enter_workflow(Model *m, const Settings *s, Mode mode)
 {
     if (mode == EMOJI && !load_emoji(m))
@@ -722,15 +785,21 @@ static bool enter_workflow(Model *m, const Settings *s, Mode mode)
     m->saved_first = m->first;
     m->came_from_palette = true;
     m->mode = mode;
-    m->query[0] = '\0';
-    model_seek(m, 0, false);
-    m->dirty = true;
-    model_filter(m, s);
+    workflow_refresh(m, s);
     return true;
 }
 
 bool model_back(Model *m, const Settings *s)
 {
+    if (m->mode == WORKFLOW && m->workflow_path->len) {
+        size_t depth = m->workflow_path->len;
+        const char *parent = depth > 1 ? g_ptr_array_index(m->workflow_path, depth - 2) : NULL;
+        if (workflow_load(m, parent)) {
+            g_ptr_array_set_size(m->workflow_path, depth - 1);
+            workflow_refresh(m, s);
+        }
+        return true;
+    }
     if (!m->came_from_palette)
         return false;
     m->came_from_palette = false;
@@ -828,6 +897,34 @@ bool model_accept(Model *m, const Settings *s, Display *display, bool raw, bool 
         if (!item->argv)
             return true;
         m->chosen = item;
+    } else if (item->action == ITEM_WORKFLOW) {
+        m->workflow = item;
+        if (workflow_load(m, NULL)) {
+            if (!m->workflow_path)
+                m->workflow_path = g_ptr_array_new_with_free_func(g_free);
+            enter_workflow(m, s, WORKFLOW);
+            usage_record(item);
+        }
+        return true;
+    } else if (item->action == ITEM_WORKFLOW_MENU) {
+        g_autofree char *token = g_strdup(item->value);
+        if (workflow_load(m, token)) {
+            g_ptr_array_add(m->workflow_path, g_steal_pointer(&token));
+            workflow_refresh(m, s);
+        }
+        return true;
+    } else if (item->action == ITEM_WORKFLOW_RUN) {
+        if (workflow_call(m, item->argv, NULL)) {
+            size_t depth = m->workflow_path->len;
+            const char *token = depth ? g_ptr_array_index(m->workflow_path, depth - 1) : NULL;
+            size_t selected = m->selected;
+            if (workflow_load(m, token)) {
+                m->dirty = true;
+                model_filter(m, s);
+                model_select(m, selected);
+            }
+        }
+        return true;
     } else if (item->action == ITEM_EMOJI || item->action == ITEM_CALCULATOR ||
                item->action == ITEM_SYSTEM || item->action == ITEM_CALENDAR ||
                item->action == ITEM_FILES || item->action == ITEM_MWM) {
