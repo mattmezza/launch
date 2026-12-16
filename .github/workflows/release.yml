@@ -69,7 +69,7 @@ jobs:
           install -m 755 "dist/launch-linux-$ARCH" "$test_root/build/launch"
           ln -s launch "$test_root/build/dmenu"
           cp tests/x11.py "$test_root/tests"
-          xvfb-run -a -s '-screen 0 1280x800x24' python3 "$test_root/tests/x11.py"
+          xvfb-run -a -s '-screen 0 1280x800x24 -dpi 96' python3 "$test_root/tests/x11.py"
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: launch-linux-${{ matrix.arch }}

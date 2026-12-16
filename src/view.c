@@ -874,7 +874,7 @@ void view_draw(View *v, const Model *m, const Settings *s, const System *system,
     render(v, surface, cui_end_frame(ui), m->mode == SYSTEM ? system : NULL, tab);
 }
 
-int view_tab(const View *v, int x, int y)
+int view_tab(const View *v, double x, double y)
 {
     for (int i = 0; i < VIEW_TABS; i++) {
         if (view_contains(v->tabs[i], x, y))
@@ -883,7 +883,7 @@ int view_tab(const View *v, int x, int y)
     return -1;
 }
 
-size_t view_hit(const View *v, int x, int y)
+size_t view_hit(const View *v, double x, double y)
 {
     for (size_t i = 0; i < v->hit_count; i++) {
         if (view_contains(v->hits[i].bounds, x, y))
@@ -892,7 +892,7 @@ size_t view_hit(const View *v, int x, int y)
     return SIZE_MAX;
 }
 
-bool view_contains(cui_rect r, int x, int y)
+bool view_contains(cui_rect r, double x, double y)
 {
     return x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h;
 }

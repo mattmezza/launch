@@ -7,6 +7,7 @@ from pathlib import Path
 import re
 import shutil
 import socket
+import struct
 import subprocess
 import tempfile
 import time
@@ -299,11 +300,12 @@ def check_mwm(tmp, bin_dir, manager_window):
         assert (app.returncode, out, err) == (1, "", "launch: error: cannot reload\n")
 
 
-def check_theme(ini):
-    def resources(values):
-        subprocess.run(["xprop", "-root", "-f", "RESOURCE_MANAGER", "8s",
-                        "-set", "RESOURCE_MANAGER", values], check=True, timeout=3)
+def resources(values):
+    subprocess.run(["xprop", "-root", "-f", "RESOURCE_MANAGER", "8s",
+                    "-set", "RESOURCE_MANAGER", values], check=True, timeout=3)
 
+
+def check_theme(ini):
     def frame(win, height, shaped):
         info = subprocess.check_output(["xwininfo", "-id", str(win), "-shape"], text=True, timeout=3)
         assert f"Height: {height}\n" in info, info
@@ -319,6 +321,58 @@ def check_theme(ini):
     menu([LAUNCH], None, lambda win: frame(win, 60, False), "", 1)
     ini.write_text(minimal + "corner-radius=6\nborder-width=2\n")
     menu([LAUNCH], None, lambda win: frame(win, 58, True), "", 1)
+
+
+def check_dpi(ini, settings_window):
+    ini.write_text("[launch]\nwidth=600\nrows=3\nfont=Sans 12\nrow-height=40\n"
+                   "offset-x=10\noffset-y=-8\n[dmenu]\nrow-height=32\n")
+    lines = "First\nSecond\nThird\n"
+
+    def scaled_picker(width, height, scale):
+        def select(win):
+            wait_geometry(win, lambda info: f"Geometry: {width}x{height}\n" in info)
+            xdotool("mousemove", "--window", win, round(80 * scale), round(116 * scale),
+                    "click", 1).check_returncode()
+
+        menu([LAUNCH, "pick"], lines, select, "Second\n")
+
+    def scaled_dmenu(height):
+        def accept(win):
+            wait_geometry(win, lambda info: f"Geometry: 1280x{height}\n" in info)
+            keys("Down", "Return")
+
+        menu([DMENU, "-l", "2"], lines, accept, "Second\n")
+
+    resources("Xft.dpi: invalid\n")
+    scaled_picker(600, 225, 1)
+    resources("Xft.dpi: 144.5\n")
+    scaled_picker(903, 339, 144.5 / 96)
+    scaled_dmenu(145)
+
+    with x_connection() as (lib, display):
+        lib.XSetSelectionOwner.argtypes = [C.c_void_p, C.c_ulong, C.c_ulong, C.c_ulong]
+        lib.XSync.argtypes = [C.c_void_p, C.c_int]
+        selection = lib.XInternAtom(display, b"_XSETTINGS_S0", 0)
+        atom = lib.XInternAtom(display, b"_XSETTINGS_SETTINGS", 0)
+        lib.XSetSelectionOwner(display, selection, settings_window, 0)
+
+        def set_settings(data):
+            lib.XChangeProperty(display, settings_window, atom, atom, 8, 0, data, len(data))
+            lib.XSync(display, 0)
+
+        for order, dpi, width, height in (("<", 192, 1200, 450), (">", 120, 750, 281)):
+            header = struct.pack(order + "B3xII", int(order == ">"), 1, 2)
+            theme = struct.pack(order + "BxH16sII4s", 1, 13, b"Net/ThemeName", 1, 3, b"foo")
+            setting = struct.pack(order + "BxH8sIi", 0, 7, b"Xft/DPI", 1, dpi * 1024)
+            set_settings(header + theme + setting)
+            scaled_picker(width, height, dpi / 96)
+
+        set_settings(header + theme + setting[:-1])
+        scaled_dmenu(145)
+        lib.XSetSelectionOwner(display, selection, 0, 0)
+
+    resources("Xft.dpi: 384\n")
+    scaled_dmenu(384)
 
 
 def accept_file(app, key):
@@ -690,6 +744,7 @@ def main(tmp):
     with application("xev", "-name", "Launch embed target") as parent:
         embed = window("Launch embed target", parent)
         menu([DMENU, "-w", str(embed)], "embedded\n", lambda _: keys("Return"), "embedded\n")
+        check_dpi(ini, embed)
         check_theme(ini)
         if not os.environ.get("TEST_WM"):
             check_mwm(tmp, bin_dir, embed)

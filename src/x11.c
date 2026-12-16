@@ -27,6 +27,7 @@ typedef struct {
     GC gc;
     cairo_surface_t *surface, *glow_surface;
     ScreenRect screen;
+    double scale;
     int width, height;
     bool grabbed, shape, window_destroyed;
     KeyCode toggle_key;
@@ -170,28 +171,33 @@ static void buffer_clear(Host *x)
 
 static bool resize(Host *x, const Settings *s, bool glow)
 {
-    if (x->width == x->view.panel_width && x->height == x->view.panel_height &&
+    int width = x->view.bar ? x->screen.width
+                           : CLAMP(lround(x->view.panel_width * x->scale), 1, x->screen.width);
+    int height = CLAMP(lround(x->view.panel_height * x->scale), 1, x->screen.height);
+    if (x->width == width && x->height == height &&
         glow == (x->glow_surface != NULL))
         return true;
     buffer_clear(x);
-    x->width = x->view.panel_width;
-    x->height = x->view.panel_height;
+    x->width = width;
+    x->height = height;
     int dx = (x->screen.width - x->width) / 2;
     int dy = s->placement == BOTTOM ? x->screen.height - x->height :
              s->placement == CENTER ? MIN(x->screen.height / 4, x->screen.height - x->height) : 0;
 
-    dx = CLAMP(dx + s->offset_x, 0, x->screen.width - x->width);
-    dy = CLAMP(dy + s->offset_y, 0, x->screen.height - x->height);
+    dx = CLAMP(dx + lround(s->offset_x * x->scale), 0, x->screen.width - x->width);
+    dy = CLAMP(dy + lround(s->offset_y * x->scale), 0, x->screen.height - x->height);
     XMoveResizeWindow(x->display, x->window, x->screen.x + dx, x->screen.y + dy,
                       (unsigned)x->width, (unsigned)x->height);
-    shape(x, x->view.radius);
+    shape(x, (int)lround(x->view.radius * x->scale));
     x->buffer = XCreatePixmap(x->display, x->window, (unsigned)x->width, (unsigned)x->height,
                               (unsigned)x->depth);
     x->surface = cairo_xlib_surface_create(x->display, x->buffer, x->visual, x->width, x->height);
+    cairo_surface_set_device_scale(x->surface, x->scale, x->scale);
     if (glow) {
         x->animation = XCreatePixmap(x->display, x->window, (unsigned)x->width, (unsigned)x->height,
                                      (unsigned)x->depth);
         x->glow_surface = cairo_xlib_surface_create(x->display, x->animation, x->visual, x->width, x->height);
+        cairo_surface_set_device_scale(x->glow_surface, x->scale, x->scale);
     }
     return cairo_surface_status(x->surface) == CAIRO_STATUS_SUCCESS &&
            (!x->glow_surface || cairo_surface_status(x->glow_surface) == CAIRO_STATUS_SUCCESS);
@@ -229,7 +235,9 @@ static bool redraw(Host *x, Model *m, const Settings *s)
     if (m->mode == CALENDAR && x->drawn_mode != CALENDAR)
         calendar_open(&x->calendar);
     x->drawn_mode = m->mode;
-    view_fit(&x->view, m, s, &x->calendar, x->screen.width, x->screen.height);
+    int width = MAX(1, (int)(x->screen.width / x->scale));
+    int height = MAX(1, (int)(x->screen.height / x->scale));
+    view_fit(&x->view, m, s, &x->calendar, width, height);
     bool glow = s->border_glow && (!s->glow_search_only || mode_has_search(m->mode));
     if (!resize(x, s, glow))
         return false;
@@ -788,12 +796,12 @@ static bool loop(Host *x, Model *m, const Settings *s)
             if (!key(x, m, s, &event.xkey))
                 return false;
             break;
-        case ButtonPress:
+        case ButtonPress: {
             if (s->compatible)
                 continue;
+            double px = event.xbutton.x / x->scale, py = event.xbutton.y / x->scale;
             if (!mode_has_search(m->mode)) {
                 if (event.xbutton.button == Button1) {
-                    int px = event.xbutton.x, py = event.xbutton.y;
                     int tab = view_tab(&x->view, px, py);
                     if (tab >= 0)
                         select_tab(x, m->mode, tab);
@@ -805,7 +813,7 @@ static bool loop(Host *x, Model *m, const Settings *s)
             else if (event.xbutton.button == Button2)
                 request_paste(x, XA_PRIMARY);
             else if (event.xbutton.button == Button1) {
-                size_t rank = view_hit(&x->view, event.xbutton.x, event.xbutton.y);
+                size_t rank = view_hit(&x->view, px, py);
                 if (rank != SIZE_MAX) {
                     model_select(m, rank);
                     if (!model_accept(m, s, x->display, false, false))
@@ -813,6 +821,7 @@ static bool loop(Host *x, Model *m, const Settings *s)
                 }
             }
             break;
+        }
         case SelectionNotify:
             if (mode_has_search(m->mode))
                 receive_paste(x, m, &event.xselection);
@@ -858,7 +867,7 @@ int x11_run(Settings *s, Mode mode, int argc, char **argv)
     }
     XSetErrorHandler(ignore_raced_windows);
     x.root = DefaultRootWindow(x.display);
-    settings_resources(s, x.display);
+    x.scale = settings_resources(s, x.display);
     if (!settings_config(s) || !settings_args(s, argc, argv, &mode))
         goto finish;
     x.parent = s->parent ? s->parent : x.root;

@@ -67,7 +67,7 @@ install-dmenu: install
 	ln -sT launch "$(DESTDIR)$(BINDIR)/dmenu"
 
 check: all
-	xvfb-run -a -s '-screen 0 1280x800x24' python3 tests/x11.py
+	xvfb-run -a -s '-screen 0 1280x800x24 -dpi 96' python3 tests/x11.py
 
 release: export name := $(name)
 release:

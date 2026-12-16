@@ -33,9 +33,9 @@ void view_fit(View *, Model *, const Settings *, const Calendar *, int max_width
 void view_draw(View *, const Model *, const Settings *, const System *, SystemTab,
                const Calendar *, cairo_surface_t *);
 size_t view_previous_page(View *, const Model *, const Settings *);
-size_t view_hit(const View *, int x, int y);
-int view_tab(const View *, int x, int y);
-bool view_contains(cui_rect, int x, int y);
+size_t view_hit(const View *, double x, double y);
+int view_tab(const View *, double x, double y);
+bool view_contains(cui_rect, double x, double y);
 void view_tabs(View *, const char *const labels[], const Color colors[], int count, int active, int width);
 
 void dashboard_clock(View *, int height);

@@ -2,6 +2,7 @@
 #include <X11/keysym.h>
 #include <errno.h>
 #include <limits.h>
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -72,6 +73,111 @@ static const char *resource(XrmDatabase database, const char *prefix, const char
         ? value.addr : NULL;
 }
 
+static guint32 xsettings_uint(const unsigned char *data, unsigned bytes, bool little_endian)
+{
+    guint32 value = 0;
+    for (unsigned i = 0; i < bytes; i++)
+        value = (value << 8) | data[little_endian ? bytes - i - 1 : i];
+    return value;
+}
+
+static double xsettings_dpi(const unsigned char *data, size_t size)
+{
+    if (size < 12 || (data[0] != LSBFirst && data[0] != MSBFirst))
+        return 0;
+    bool little_endian = data[0] == LSBFirst;
+    guint32 count = xsettings_uint(data + 8, 4, little_endian);
+    const unsigned char *end = data + size;
+    data += 12;
+
+    double dpi = 0;
+    for (guint32 i = 0; i < count; i++) {
+        if (end - data < 8)
+            return 0;
+        unsigned type = data[0];
+        guint32 length = xsettings_uint(data + 2, 2, little_endian);
+        size_t header = 8 + ((length + 3) & ~3u);
+        if ((size_t)(end - data) < header)
+            return 0;
+        bool is_dpi = type == 0 && length == 7 && memcmp(data + 4, "Xft/DPI", 7) == 0;
+        data += header;
+
+        switch (type) {
+        case 0: /* Integer */
+            if (end - data < 4)
+                return 0;
+            if (is_dpi)
+                dpi = xsettings_uint(data, 4, little_endian) / 1024.0;
+            data += 4;
+            break;
+        case 1: /* String */
+            if (end - data < 4)
+                return 0;
+            length = xsettings_uint(data, 4, little_endian);
+            data += 4;
+            if (length > (size_t)(end - data) || ((length + 3) & ~3u) > (size_t)(end - data))
+                return 0;
+            data += (length + 3) & ~3u;
+            break;
+        case 2: /* Color */
+            if (end - data < 8)
+                return 0;
+            data += 8;
+            break;
+        default:
+            return 0;
+        }
+    }
+    return dpi;
+}
+
+static bool valid_dpi(double dpi)
+{
+    return dpi >= 48 && dpi <= 768;
+}
+
+static double session_scale(Display *display, XrmDatabase database)
+{
+    const int base_dpi = 96;
+    int screen = DefaultScreen(display);
+    char name[32];
+    g_snprintf(name, sizeof name, "_XSETTINGS_S%d", screen);
+    Atom selection = XInternAtom(display, name, True);
+    Atom property = XInternAtom(display, "_XSETTINGS_SETTINGS", True);
+    Window owner = selection != None ? XGetSelectionOwner(display, selection) : None;
+    if (owner != None && property != None) {
+        Atom type;
+        int format;
+        unsigned long size, remaining;
+        unsigned char *data = NULL;
+        double dpi = 0;
+        if (XGetWindowProperty(display, owner, property, 0, 65536, False, property,
+                               &type, &format, &size, &remaining, &data) == Success &&
+            type == property && format == 8 && data && !remaining)
+            dpi = xsettings_dpi(data, size);
+        if (data)
+            XFree(data);
+        if (valid_dpi(dpi))
+            return dpi / base_dpi;
+    }
+
+    char *type;
+    XrmValue value;
+    if (database && XrmGetResource(database, "Xft.dpi", "Xft.Dpi", &type, &value) &&
+        strcmp(type, "String") == 0) {
+        char *end;
+        double dpi = g_ascii_strtod(value.addr, &end);
+        while (g_ascii_isspace(*end))
+            end++;
+        if (!*end && valid_dpi(dpi))
+            return dpi / base_dpi;
+    }
+
+    int mm = DisplayHeightMM(display, screen);
+    double dpi = mm > 0 ? round(DisplayHeight(display, screen) * 25.4 / mm) : base_dpi;
+    return valid_dpi(dpi) ? dpi / base_dpi : 1;
+}
+
 static void desktop_theme(Settings *s, XrmDatabase database)
 {
     const char *accent = resource(database, "mwm", "selbg");
@@ -99,16 +205,14 @@ static void desktop_theme(Settings *s, XrmDatabase database)
     s->border_glow = false;
 }
 
-void settings_resources(Settings *s, Display *display)
+double settings_resources(Settings *s, Display *display)
 {
     XrmInitialize();
     const char *resources = XResourceManagerString(display);
-    if (!resources)
-        return;
-
-    XrmDatabase database = XrmGetStringDatabase(resources);
+    XrmDatabase database = resources ? XrmGetStringDatabase(resources) : NULL;
+    double scale = session_scale(display, database);
     if (!database)
-        return;
+        return scale;
 
     if (!s->compatible)
         desktop_theme(s, database);
@@ -134,6 +238,7 @@ void settings_resources(Settings *s, Display *display)
             number(width, 0, 64, &s->border_width);
     }
     XrmDestroyDatabase(database);
+    return scale;
 }
 
 static bool config_bool(const Settings *s, const char *group, const char *key, bool *value)

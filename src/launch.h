@@ -81,7 +81,7 @@ typedef struct {
 
 void settings_init(Settings *, bool);
 bool settings_args(Settings *, int, char **, Mode *);
-void settings_resources(Settings *, Display *);
+double settings_resources(Settings *, Display *);
 bool settings_config(Settings *);
 void settings_clear(Settings *);
 char **workflow_command(const Settings *, const char *group);
